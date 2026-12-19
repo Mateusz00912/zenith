@@ -2,6 +2,12 @@ name: Build Zenith ISO
 
 on:
   workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/build.yml'
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -23,17 +29,517 @@ jobs:
             --security false \
             --debian-installer none \
             --archive-areas "main contrib non-free non-free-firmware" \
-            --bootappend-live "boot=live components hostname=zenith username=zenith"
-          mkdir -p config/package-lists
-          echo "task-xfce-desktop xfce4-terminal firefox-esr fastfetch" > config/package-lists/zenith.list.chroot
-          mkdir -p config/hooks/normal
-          tee config/hooks/normal/0100-zenith-branding.hook.chroot >/dev/null <<'EOF'
+            --bootappend-live "boot=live components quiet splash hostname=zenith username=zenith"
+          f() { mkdir -p "$(dirname "$1")"; cat > "$1"; }
+          f config/package-lists/zenith.list.chroot <<'ZEOF'
+          task-xfce-desktop xfce4-terminal firefox-esr fastfetch plank xfce4-whiskermenu-plugin arc-theme papirus-icon-theme fonts-inter plymouth plymouth-themes librsvg2-bin dconf-cli
+          ZEOF
+          f config/hooks/normal/0100-zenith.hook.chroot <<'ZEOF'
           #!/bin/sh
           set -e
-          sed -i 's/^PRETTY_NAME=.*/PRETTY_NAME="Zenith 1.0"/' /etc/os-release || true
-          printf 'Zenith 1.0 \\n \\l\n' > /etc/issue
-          EOF
-          chmod +x config/hooks/normal/0100-zenith-branding.hook.chroot
+          
+          sed -i -e 's/^PRETTY_NAME=.*/PRETTY_NAME="Zenith 1.0"/' -e 's/^NAME=.*/NAME="Zenith"/' /usr/lib/os-release
+          printf 'Zenith 1.0 \\n \\l\n\n' > /etc/issue
+          
+          Z=/usr/share/zenith
+          T=/usr/share/plymouth/themes/zenith
+          rsvg-convert -w 1920 -h 1080 $Z/wallpaper.svg -o $Z/wallpaper.png
+          rsvg-convert $T/wordmark.svg -o $T/wordmark.png
+          rsvg-convert $T/track.svg -o $T/track.png
+          rsvg-convert $T/fill.svg -o $T/fill.png
+          
+          # Debian's xfdesktop uses this path as its default wallpaper.
+          mkdir -p /usr/share/images/desktop-base
+          ln -sfn $Z/wallpaper.png /usr/share/images/desktop-base/default
+          
+          # Desktop file names differ between versions, so add whichever exist.
+          L=/etc/skel/.config/plank/dock1/launchers
+          mkdir -p $L
+          items=""
+          for app in firefox-esr thunar Thunar org.xfce.thunar xfce4-terminal org.xfce.terminal mousepad org.xfce.mousepad xfce-settings-manager org.xfce.settings.manager; do
+            if [ -f /usr/share/applications/$app.desktop ]; then
+              printf '[PlankDockItemPreferences]\nLauncher=file:///usr/share/applications/%s.desktop\n' "$app" > $L/$app.dockitem
+              items="$items'$app.dockitem', "
+            fi
+          done
+          echo "dock-items=@as [${items%, }]" >> /etc/dconf/db/local.d/00-zenith
+          dconf update
+          
+          plymouth-set-default-theme -R zenith
+          ZEOF
+          f config/bootloaders/grub-pc/config.cfg <<'ZEOF'
+          set default=0
+          set timeout=4
+          
+          if [ x$feature_default_font_path = xy ] ; then
+              font=unicode
+          else
+              font=$prefix/unicode.pf2
+          fi
+          
+          if loadfont $font ; then
+              set gfxmode=800x600
+              set gfxpayload=keep
+              insmod efi_gop
+              insmod efi_uga
+              insmod video_bochs
+              insmod video_cirrus
+          else
+              set gfxmode=auto
+              insmod all_video
+          fi
+          
+          insmod gfxterm
+          insmod png
+          
+          source /boot/grub/theme.cfg
+          
+          terminal_output gfxterm
+          ZEOF
+          f config/bootloaders/grub-pc/live-theme/theme.txt <<'ZEOF'
+          desktop-image: "../splash.png"
+          title-text: ""
+          message-font: "Unifont Regular 16"
+          terminal-font: "Unifont Regular 16"
+          
+          + boot_menu {
+                  left = 30%
+                  width = 40%
+                  top = 57%
+                  height = 20%
+                  item_font = "Unifont Regular 16"
+                  item_color = "#cccccc"
+                  selected_item_font = "Unifont Regular 16"
+                  selected_item_color = "#ffffff"
+                  item_height = 22
+                  item_padding = 8
+                  item_spacing = 4
+                  icon_width = 0
+                  icon_height = 0
+                  item_icon_space = 0
+          }
+          
+          + progress_bar {
+                  id = "__timeout__"
+                  left = 40%
+                  width = 20%
+                  top = 90%
+                  height = 4
+                  fg_color = "#ffffff"
+                  bg_color = "#3a3560"
+                  border_color = "#3a3560"
+          }
+          ZEOF
+          f config/bootloaders/isolinux/isolinux.cfg <<'ZEOF'
+          include menu.cfg
+          default vesamenu.c32
+          prompt 0
+          timeout 40
+          ZEOF
+          f config/bootloaders/splash.svg <<'ZEOF'
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 480" width="640" height="480">
+            <defs>
+              <linearGradient id="sp-bg" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0" stop-color="#0a0a1a"/>
+                <stop offset="1" stop-color="#160f33"/>
+              </linearGradient>
+              <radialGradient id="sp-a" cx="0.5" cy="0.5" r="0.5">
+                <stop offset="0" stop-color="#8b5cf6" stop-opacity="0.55"/>
+                <stop offset="1" stop-color="#8b5cf6" stop-opacity="0"/>
+              </radialGradient>
+              <radialGradient id="sp-b" cx="0.5" cy="0.5" r="0.5">
+                <stop offset="0" stop-color="#22d3ee" stop-opacity="0.35"/>
+                <stop offset="1" stop-color="#22d3ee" stop-opacity="0"/>
+              </radialGradient>
+              <linearGradient id="lg-bg" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0" stop-color="#8b5cf6"/>
+                <stop offset="0.55" stop-color="#4f6bff"/>
+                <stop offset="1" stop-color="#22d3ee"/>
+              </linearGradient>
+              <linearGradient id="lg-gl" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0" stop-color="#ffffff" stop-opacity="0.42"/>
+                <stop offset="0.5" stop-color="#ffffff" stop-opacity="0"/>
+              </linearGradient>
+            </defs>
+            <rect width="640" height="480" fill="url(#sp-bg)"/>
+            <ellipse cx="200" cy="120" rx="300" ry="220" fill="url(#sp-a)"/>
+            <ellipse cx="500" cy="380" rx="280" ry="200" fill="url(#sp-b)"/>
+            <g transform="translate(276 70) scale(0.17)">
+              <rect x="16" y="16" width="480" height="480" rx="124" fill="url(#lg-bg)"/>
+              <rect x="16" y="16" width="480" height="480" rx="124" fill="url(#lg-gl)"/>
+              <path d="M214 392 L334 248 L440 392 Z" fill="#ffffff" fill-opacity="0.55"/>
+              <path d="M72 392 L232 196 L392 392 Z" fill="#ffffff"/>
+              <path d="M232 76 C238 110 248 120 282 126 C248 132 238 142 232 176 C226 142 216 132 182 126 C216 120 226 110 232 76 Z" fill="#ffffff"/>
+            </g>
+            <text x="320" y="200" text-anchor="middle" font-family="Inter, DejaVu Sans, sans-serif" font-size="34" font-weight="600" letter-spacing="3" fill="#ffffff">Zenith</text>
+            <text x="320" y="224" text-anchor="middle" font-family="Inter, DejaVu Sans, sans-serif" font-size="12" letter-spacing="4" fill="#ffffff" fill-opacity="0.5">WERSJA 1.0</text>
+            <rect x="180" y="268" width="280" height="76" rx="18" fill="#ffffff" fill-opacity="0.07" stroke="#ffffff" stroke-opacity="0.16"/>
+          </svg>
+          ZEOF
+          f config/bootloaders/syslinux_common/live.cfg.in <<'ZEOF'
+          label live-@FLAVOUR@
+          	menu label Uruchom Zenith
+          	menu default
+          	linux @LINUX@
+          	initrd @INITRD@
+          	append @APPEND_LIVE@
+          
+          label live-@FLAVOUR@-failsafe
+          	menu label Tryb awaryjny
+          	linux @LINUX@
+          	initrd @INITRD@
+          	append @APPEND_LIVE_FAILSAFE@
+          ZEOF
+          f config/bootloaders/syslinux_common/menu.cfg <<'ZEOF'
+          menu hshift 23
+          menu width 34
+          include stdmenu.cfg
+          include live.cfg
+          menu clear
+          ZEOF
+          f config/bootloaders/syslinux_common/stdmenu.cfg <<'ZEOF'
+          menu background splash.png
+          menu color screen	* #00000000 #00000000 none
+          menu color border	* #00000000 #00000000 none
+          menu color title	* #00000000 #00000000 none
+          menu color unsel	* #ccffffff #00000000 none
+          menu color sel		* #ffffffff #33ffffff none
+          menu color hotkey	* #ccffffff #00000000 none
+          menu color hotsel	* #ffffffff #33ffffff none
+          menu color tabmsg	* #00000000 #00000000 none
+          menu color help		* #00000000 #00000000 none
+          menu color timeout_msg	* #88ffffff #00000000 none
+          menu color timeout	* #ffffffff #00000000 none
+          menu vshift 17
+          menu rows 2
+          menu timeoutrow 23
+          menu helpmsgrow 29
+          menu cmdlinerow 29
+          menu tabmsgrow 29
+          menu autoboot Start za # s
+          ZEOF
+          f config/includes.chroot_after_packages/etc/dconf/db/local.d/00-zenith <<'ZEOF'
+          [net/launchpad/plank/docks/dock1]
+          theme='Zenith'
+          zoom-enabled=true
+          zoom-percent=175
+          icon-size=48
+          hide-mode='intelligent'
+          show-dock-item=false
+          ZEOF
+          f config/includes.chroot_after_packages/etc/dconf/profile/user <<'ZEOF'
+          user-db:user
+          system-db:local
+          ZEOF
+          f config/includes.chroot_after_packages/etc/xdg/autostart/plank.desktop <<'ZEOF'
+          [Desktop Entry]
+          Type=Application
+          Name=Plank
+          Exec=plank
+          OnlyShowIn=XFCE;
+          X-GNOME-Autostart-enabled=true
+          ZEOF
+          f config/includes.chroot_after_packages/etc/xdg/xfce4/xfconf/xfce-perchannel-xml/xfce4-desktop.xml <<'ZEOF'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <channel name="xfce4-desktop" version="1.0">
+            <property name="desktop-icons" type="empty">
+              <property name="style" type="int" value="0"/>
+            </property>
+          </channel>
+          ZEOF
+          f config/includes.chroot_after_packages/etc/xdg/xfce4/xfconf/xfce-perchannel-xml/xfce4-panel.xml <<'ZEOF'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <channel name="xfce4-panel" version="1.0">
+            <property name="configver" type="int" value="2"/>
+            <property name="panels" type="array">
+              <value type="int" value="1"/>
+              <property name="dark-mode" type="bool" value="true"/>
+              <property name="panel-1" type="empty">
+                <property name="position" type="string" value="p=6;x=0;y=0"/>
+                <property name="length" type="uint" value="100"/>
+                <property name="position-locked" type="bool" value="true"/>
+                <property name="size" type="uint" value="30"/>
+                <property name="icon-size" type="uint" value="18"/>
+                <property name="background-style" type="uint" value="1"/>
+                <property name="background-rgba" type="array">
+                  <value type="double" value="0.06"/>
+                  <value type="double" value="0.05"/>
+                  <value type="double" value="0.14"/>
+                  <value type="double" value="0.55"/>
+                </property>
+                <property name="plugin-ids" type="array">
+                  <value type="int" value="1"/>
+                  <value type="int" value="2"/>
+                  <value type="int" value="3"/>
+                  <value type="int" value="4"/>
+                  <value type="int" value="5"/>
+                  <value type="int" value="6"/>
+                </property>
+              </property>
+            </property>
+            <property name="plugins" type="empty">
+              <property name="plugin-1" type="string" value="whiskermenu">
+                <property name="button-icon" type="string" value="/usr/share/zenith/logo.svg"/>
+                <property name="show-button-title" type="bool" value="false"/>
+                <property name="menu-opacity" type="int" value="88"/>
+              </property>
+              <property name="plugin-2" type="string" value="separator">
+                <property name="expand" type="bool" value="true"/>
+                <property name="style" type="uint" value="0"/>
+              </property>
+              <property name="plugin-3" type="string" value="clock">
+                <property name="mode" type="uint" value="2"/>
+                <property name="digital-layout" type="uint" value="3"/>
+                <property name="digital-time-format" type="string" value="%a %d %b   %H:%M"/>
+              </property>
+              <property name="plugin-4" type="string" value="separator">
+                <property name="expand" type="bool" value="true"/>
+                <property name="style" type="uint" value="0"/>
+              </property>
+              <property name="plugin-5" type="string" value="systray">
+                <property name="square-icons" type="bool" value="true"/>
+              </property>
+              <property name="plugin-6" type="string" value="actions"/>
+            </property>
+          </channel>
+          ZEOF
+          f config/includes.chroot_after_packages/etc/xdg/xfce4/xfconf/xfce-perchannel-xml/xfwm4.xml <<'ZEOF'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <channel name="xfwm4" version="1.0">
+            <property name="general" type="empty">
+              <property name="theme" type="string" value="Arc-Dark"/>
+              <property name="title_font" type="string" value="Inter Semi-Bold 10"/>
+              <property name="use_compositing" type="bool" value="true"/>
+              <property name="show_dock_shadow" type="bool" value="false"/>
+            </property>
+          </channel>
+          ZEOF
+          f config/includes.chroot_after_packages/etc/xdg/xfce4/xfconf/xfce-perchannel-xml/xsettings.xml <<'ZEOF'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <channel name="xsettings" version="1.0">
+            <property name="Net" type="empty">
+              <property name="ThemeName" type="string" value="Arc-Dark"/>
+              <property name="IconThemeName" type="string" value="Papirus-Dark"/>
+              <property name="DoubleClickTime" type="int" value="400"/>
+              <property name="DoubleClickDistance" type="int" value="5"/>
+              <property name="DndDragThreshold" type="int" value="8"/>
+              <property name="CursorBlink" type="bool" value="true"/>
+              <property name="CursorBlinkTime" type="int" value="1200"/>
+              <property name="SoundThemeName" type="string" value="default"/>
+              <property name="EnableEventSounds" type="bool" value="false"/>
+              <property name="EnableInputFeedbackSounds" type="bool" value="false"/>
+            </property>
+            <property name="Xft" type="empty">
+              <property name="DPI" type="int" value="96"/>
+              <property name="Antialias" type="int" value="1"/>
+              <property name="Hinting" type="int" value="1"/>
+              <property name="HintStyle" type="string" value="hintslight"/>
+              <property name="RGBA" type="string" value="rgb"/>
+            </property>
+            <property name="Gtk" type="empty">
+              <property name="CanChangeAccels" type="bool" value="false"/>
+              <property name="FontName" type="string" value="Inter 10"/>
+              <property name="MonospaceFontName" type="string" value="DejaVu Sans Mono 10"/>
+              <property name="IconSizes" type="string" value=""/>
+              <property name="KeyThemeName" type="string" value=""/>
+              <property name="MenuImages" type="bool" value="true"/>
+              <property name="ButtonImages" type="bool" value="true"/>
+              <property name="MenuBarAccel" type="string" value="F10"/>
+              <property name="CursorThemeName" type="string" value=""/>
+              <property name="CursorThemeSize" type="int" value="0"/>
+              <property name="DecorationLayout" type="string" value="menu:minimize,maximize,close"/>
+              <property name="DialogsUseHeader" type="bool" value="false"/>
+              <property name="TitlebarMiddleClick" type="string" value="lower"/>
+            </property>
+            <property name="Gdk" type="empty">
+              <property name="WindowScalingFactor" type="int" value="1"/>
+            </property>
+          </channel>
+          ZEOF
+          f config/includes.chroot_after_packages/usr/share/plank/themes/Zenith/dock.theme <<'ZEOF'
+          [PlankTheme]
+          TopRoundness=10
+          BottomRoundness=10
+          LineWidth=1
+          OuterStrokeColor=255;;255;;255;;50
+          FillStartColor=255;;255;;255;;60
+          FillEndColor=255;;255;;255;;28
+          InnerStrokeColor=255;;255;;255;;30
+          
+          [PlankDockTheme]
+          HorizPadding=1.5
+          TopPadding=1.5
+          BottomPadding=1.5
+          ItemPadding=2
+          IndicatorSize=4
+          IconShadowSize=2
+          UrgentBounceHeight=1.6666666666666667
+          LaunchBounceHeight=0.625
+          FadeOpacity=1
+          ClickTime=300
+          UrgentBounceTime=600
+          LaunchBounceTime=600
+          ActiveTime=300
+          SlideTime=300
+          FadeTime=250
+          HideTime=250
+          GlowSize=30
+          GlowTime=10000
+          GlowPulseTime=2000
+          UrgentHueShift=150
+          ItemMoveTime=450
+          CascadeHide=true
+          BadgeColor=0;;0;;0;;0
+          ZEOF
+          f config/includes.chroot_after_packages/usr/share/plymouth/themes/zenith/fill.svg <<'ZEOF'
+          <svg xmlns="http://www.w3.org/2000/svg" width="180" height="4"><rect width="180" height="4" rx="2" fill="#ffffff"/></svg>
+          ZEOF
+          f config/includes.chroot_after_packages/usr/share/plymouth/themes/zenith/track.svg <<'ZEOF'
+          <svg xmlns="http://www.w3.org/2000/svg" width="180" height="4"><rect width="180" height="4" rx="2" fill="#ffffff" fill-opacity="0.18"/></svg>
+          ZEOF
+          f config/includes.chroot_after_packages/usr/share/plymouth/themes/zenith/wordmark.svg <<'ZEOF'
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 200" width="240" height="200">
+            <defs>
+              <linearGradient id="lg-bg" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0" stop-color="#8b5cf6"/>
+                <stop offset="0.55" stop-color="#4f6bff"/>
+                <stop offset="1" stop-color="#22d3ee"/>
+              </linearGradient>
+              <linearGradient id="lg-gl" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0" stop-color="#ffffff" stop-opacity="0.42"/>
+                <stop offset="0.5" stop-color="#ffffff" stop-opacity="0"/>
+              </linearGradient>
+            </defs>
+            <g transform="translate(64 0) scale(0.21875)">
+              <rect x="16" y="16" width="480" height="480" rx="124" fill="url(#lg-bg)"/>
+              <rect x="16" y="16" width="480" height="480" rx="124" fill="url(#lg-gl)"/>
+              <path d="M214 392 L334 248 L440 392 Z" fill="#ffffff" fill-opacity="0.55"/>
+              <path d="M72 392 L232 196 L392 392 Z" fill="#ffffff"/>
+              <path d="M232 76 C238 110 248 120 282 126 C248 132 238 142 232 176 C226 142 216 132 182 126 C216 120 226 110 232 76 Z" fill="#ffffff"/>
+            </g>
+            <text x="120" y="180" text-anchor="middle" font-family="Inter, DejaVu Sans, sans-serif" font-size="30" font-weight="600" letter-spacing="3" fill="#ffffff">Zenith</text>
+          </svg>
+          ZEOF
+          f config/includes.chroot_after_packages/usr/share/plymouth/themes/zenith/zenith.plymouth <<'ZEOF'
+          [Plymouth Theme]
+          Name=Zenith
+          Description=Zenith boot splash
+          ModuleName=script
+          
+          [script]
+          ImageDir=/usr/share/plymouth/themes/zenith
+          ScriptFile=/usr/share/plymouth/themes/zenith/zenith.script
+          ZEOF
+          f config/includes.chroot_after_packages/usr/share/plymouth/themes/zenith/zenith.script <<'ZEOF'
+          Window.SetBackgroundTopColor(0.04, 0.04, 0.10);
+          Window.SetBackgroundBottomColor(0.09, 0.06, 0.20);
+          
+          logo.image = Image("wordmark.png");
+          logo.sprite = Sprite(logo.image);
+          logo.x = Window.GetX() + Window.GetWidth() / 2 - logo.image.GetWidth() / 2;
+          logo.y = Window.GetY() + Window.GetHeight() / 2 - logo.image.GetHeight() / 2 - 30;
+          logo.sprite.SetPosition(logo.x, logo.y, 1);
+          
+          track.image = Image("track.png");
+          track.sprite = Sprite(track.image);
+          track.x = Window.GetX() + Window.GetWidth() / 2 - track.image.GetWidth() / 2;
+          track.y = logo.y + logo.image.GetHeight() + 36;
+          track.sprite.SetPosition(track.x, track.y, 1);
+          
+          fill.image = Image("fill.png");
+          fill.sprite = Sprite();
+          fill.sprite.SetPosition(track.x, track.y, 2);
+          
+          global.shown = 0;
+          global.target = 0;
+          
+          fun progress_cb(duration, progress) {
+            global.target = progress;
+          }
+          Plymouth.SetBootProgressFunction(progress_cb);
+          
+          fun refresh_cb() {
+            global.shown = global.shown + (global.target - global.shown) * 0.08;
+            w = Math.Int(fill.image.GetWidth() * global.shown);
+            if (w < 4) w = 4;
+            fill.sprite.SetImage(fill.image.Scale(w, fill.image.GetHeight()));
+          }
+          Plymouth.SetRefreshFunction(refresh_cb);
+          ZEOF
+          f config/includes.chroot_after_packages/usr/share/zenith/logo.svg <<'ZEOF'
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+            <defs>
+              <linearGradient id="lg-bg" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0" stop-color="#8b5cf6"/>
+                <stop offset="0.55" stop-color="#4f6bff"/>
+                <stop offset="1" stop-color="#22d3ee"/>
+              </linearGradient>
+              <linearGradient id="lg-gl" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0" stop-color="#ffffff" stop-opacity="0.42"/>
+                <stop offset="0.5" stop-color="#ffffff" stop-opacity="0"/>
+              </linearGradient>
+            </defs>
+            <rect x="16" y="16" width="480" height="480" rx="124" fill="url(#lg-bg)"/>
+            <rect x="16" y="16" width="480" height="480" rx="124" fill="url(#lg-gl)"/>
+            <rect x="17" y="17" width="478" height="478" rx="123" fill="none" stroke="#ffffff" stroke-opacity="0.35" stroke-width="2"/>
+            <path d="M214 392 L334 248 L440 392 Z" fill="#ffffff" fill-opacity="0.55"/>
+            <path d="M72 392 L232 196 L392 392 Z" fill="#ffffff"/>
+            <path d="M232 76 C238 110 248 120 282 126 C248 132 238 142 232 176 C226 142 216 132 182 126 C216 120 226 110 232 76 Z" fill="#ffffff"/>
+          </svg>
+          ZEOF
+          f config/includes.chroot_after_packages/usr/share/zenith/wallpaper.svg <<'ZEOF'
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080" width="1920" height="1080">
+            <defs>
+              <linearGradient id="wp-sky" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0" stop-color="#070716"/>
+                <stop offset="0.6" stop-color="#1a1145"/>
+                <stop offset="1" stop-color="#2b1b5e"/>
+              </linearGradient>
+              <radialGradient id="wp-a" cx="0.5" cy="0.5" r="0.5">
+                <stop offset="0" stop-color="#8b5cf6" stop-opacity="0.6"/>
+                <stop offset="1" stop-color="#8b5cf6" stop-opacity="0"/>
+              </radialGradient>
+              <radialGradient id="wp-b" cx="0.5" cy="0.5" r="0.5">
+                <stop offset="0" stop-color="#22d3ee" stop-opacity="0.4"/>
+                <stop offset="1" stop-color="#22d3ee" stop-opacity="0"/>
+              </radialGradient>
+              <radialGradient id="wp-c" cx="0.5" cy="0.5" r="0.5">
+                <stop offset="0" stop-color="#f472b6" stop-opacity="0.3"/>
+                <stop offset="1" stop-color="#f472b6" stop-opacity="0"/>
+              </radialGradient>
+              <linearGradient id="wp-m1" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0" stop-color="#3b2a7a"/>
+                <stop offset="1" stop-color="#1d1546"/>
+              </linearGradient>
+              <linearGradient id="wp-m2" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0" stop-color="#241a55"/>
+                <stop offset="1" stop-color="#0f0b28"/>
+              </linearGradient>
+              <linearGradient id="wp-m3" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0" stop-color="#130e30"/>
+                <stop offset="1" stop-color="#07061a"/>
+              </linearGradient>
+            </defs>
+            <rect width="1920" height="1080" fill="url(#wp-sky)"/>
+            <ellipse cx="560" cy="300" rx="760" ry="420" fill="url(#wp-a)"/>
+            <ellipse cx="1500" cy="420" rx="700" ry="380" fill="url(#wp-b)"/>
+            <ellipse cx="1100" cy="160" rx="520" ry="260" fill="url(#wp-c)"/>
+            <g fill="#ffffff">
+              <circle cx="140" cy="90" r="1.6" opacity="0.8"/><circle cx="380" cy="190" r="1.2" opacity="0.6"/>
+              <circle cx="690" cy="70" r="1.8" opacity="0.9"/><circle cx="900" cy="230" r="1.1" opacity="0.5"/>
+              <circle cx="1210" cy="110" r="1.5" opacity="0.8"/><circle cx="1420" cy="60" r="1.2" opacity="0.6"/>
+              <circle cx="1650" cy="170" r="1.7" opacity="0.8"/><circle cx="1830" cy="80" r="1.3" opacity="0.6"/>
+              <circle cx="260" cy="320" r="1.1" opacity="0.5"/><circle cx="1040" cy="330" r="1.3" opacity="0.5"/>
+              <circle cx="1760" cy="300" r="1.1" opacity="0.5"/><circle cx="520" cy="40" r="1.2" opacity="0.7"/>
+            </g>
+            <path d="M960 196 C966 228 976 238 1008 244 C976 250 966 260 960 292 C954 260 944 250 912 244 C944 238 954 228 960 196 Z" fill="#ffffff" opacity="0.9"/>
+            <path d="M0 780 L260 560 L420 660 L640 470 L840 620 L960 430 L1110 600 L1300 500 L1520 650 L1720 540 L1920 640 L1920 1080 L0 1080 Z" fill="url(#wp-m1)"/>
+            <path d="M960 430 L1010 487 L985 480 L960 500 L935 478 L912 486 Z" fill="#ffffff" opacity="0.75"/>
+            <path d="M0 860 L200 720 L380 800 L600 660 L820 800 L1000 700 L1220 820 L1440 700 L1680 820 L1920 740 L1920 1080 L0 1080 Z" fill="url(#wp-m2)"/>
+            <path d="M0 960 L240 870 L520 940 L760 860 L1040 950 L1320 870 L1600 950 L1920 880 L1920 1080 L0 1080 Z" fill="url(#wp-m3)"/>
+          </svg>
+          ZEOF
+          chmod +x config/hooks/normal/0100-zenith.hook.chroot
 
       - name: Build ISO
         run: cd zenith && lb build
@@ -47,3 +553,11 @@ jobs:
           name: zenith-iso
           path: zenith/zenith.iso
           if-no-files-found: error
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: zenith-${{ github.run_number }}
+          name: Zenith 1.0 (build ${{ github.run_number }})
+          files: zenith/zenith.iso
+          make_latest: true
