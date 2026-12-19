@@ -6,15 +6,19 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    container:
+      image: debian:trixie
+      options: --privileged
     steps:
-      - name: Install live-build
-        run: sudo apt-get update && sudo apt-get install -y live-build debootstrap debian-archive-keyring
+      - name: Install tools
+        run: |
+          apt-get update
+          apt-get install -y live-build xorriso squashfs-tools dosfstools mtools ca-certificates
 
       - name: Configure Zenith
         run: |
           mkdir zenith && cd zenith
           lb config \
-            --mode debian \
             --distribution trixie \
             --security false \
             --debian-installer none \
@@ -32,10 +36,10 @@ jobs:
           chmod +x config/hooks/normal/0100-zenith-branding.hook.chroot
 
       - name: Build ISO
-        run: cd zenith && sudo lb build
+        run: cd zenith && lb build
 
       - name: Rename ISO
-        run: cd zenith && sudo mv live-image-amd64.hybrid.iso zenith.iso
+        run: cd zenith && mv live-image-amd64.hybrid.iso zenith.iso
 
       - name: Upload ISO
         uses: actions/upload-artifact@v4
