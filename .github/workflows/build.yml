@@ -1,0 +1,43 @@
+name: Build Zenith ISO
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install live-build
+        run: sudo apt-get update && sudo apt-get install -y live-build
+
+      - name: Configure Zenith
+        run: |
+          mkdir zenith && cd zenith
+          sudo lb config \
+            --distribution trixie \
+            --debian-installer none \
+            --archive-areas "main contrib non-free non-free-firmware" \
+            --bootappend-live "boot=live components hostname=zenith username=zenith"
+          mkdir -p config/package-lists
+          echo "task-xfce-desktop xfce4-terminal firefox-esr neofetch" | sudo tee config/package-lists/zenith.list.chroot
+          mkdir -p config/hooks/normal
+          sudo tee config/hooks/normal/0100-zenith-branding.hook.chroot >/dev/null <<'EOF'
+          #!/bin/sh
+          set -e
+          sed -i 's/^PRETTY_NAME=.*/PRETTY_NAME="Zenith 1.0"/' /etc/os-release || true
+          printf 'Zenith 1.0 \\n \\l\n' > /etc/issue
+          EOF
+          sudo chmod +x config/hooks/normal/0100-zenith-branding.hook.chroot
+
+      - name: Build ISO
+        run: cd zenith && sudo lb build
+
+      - name: Rename ISO
+        run: cd zenith && sudo mv live-image-amd64.hybrid.iso zenith.iso
+
+      - name: Upload ISO
+        uses: actions/upload-artifact@v4
+        with:
+          name: zenith-iso
+          path: zenith/zenith.iso
+          if-no-files-found: error
