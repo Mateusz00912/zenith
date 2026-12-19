@@ -17,7 +17,6 @@ jobs:
             --mode debian \
             --distribution trixie \
             --security false \
-            --updates false \
             --debian-installer none \
             --archive-areas "main contrib non-free non-free-firmware" \
             --bootappend-live "boot=live components hostname=zenith username=zenith"
